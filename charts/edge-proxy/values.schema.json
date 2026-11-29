@@ -119,6 +119,7 @@
             "instances": { "type": "integer", "minimum": 1 },
             "runtimeRoleSecret": { "type": "string" },
             "plugins": { "type": "array" },
+            "parameters": { "type": "object", "additionalProperties": { "type": "string" } },
             "scheduledBackup": { "type": "object" }
           }
         }

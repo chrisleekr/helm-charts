@@ -17,6 +17,11 @@ spec:
     {{- with $pg.storage.storageClass }}
     storageClass: {{ . }}
     {{- end }}
+  {{- with $pg.parameters }}
+  postgresql:
+    parameters:
+      {{- toYaml . | nindent 6 }}
+  {{- end }}
   {{- with $pg.resources }}
   resources:
     {{- toYaml . | nindent 4 }}

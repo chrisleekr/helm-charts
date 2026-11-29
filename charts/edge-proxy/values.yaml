@@ -306,6 +306,11 @@ postgres:
       size: 1Gi
       # storageClass empty uses the cluster's default StorageClass.
       storageClass: ""
+    # parameters is passed to Cluster.spec.postgresql.parameters. CloudNativePG
+    # keeps 512MB of WAL and Postgres allows 1GB between checkpoints, so lower
+    # both on a small volume, for example
+    # {wal_keep_size: 64MB, max_wal_size: 256MB}.
+    parameters: {}
     # runtimeRoleSecret replaces the generated runtime role password: a
     # kubernetes.io/basic-auth Secret whose username is migrations.runtimeRole.
     # Label it cnpg.io/reload: "true" so a password change reaches Postgres.

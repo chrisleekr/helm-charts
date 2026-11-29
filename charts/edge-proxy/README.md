@@ -129,6 +129,7 @@ With `bootstrap.generateSecrets: false` the edge token is created in admin, so t
 | `migrations.runtimeRole` | `edge_app` | The role admin connects as |
 | `postgres.cnpg.enabled` | `false` | Create a CloudNativePG `Cluster`. Admin connects to `<cluster>-rw` with `PGUSER`/`PGPASSWORD` from the runtime role Secret |
 | `postgres.cnpg.instances`, `.storage.size`, `.storage.storageClass`, `.imageName` | `1`, `1Gi`, default class, operator default | |
+| `postgres.cnpg.parameters` | `{}` | Passed to `Cluster.spec.postgresql.parameters`. Values are strings. The default WAL settings need more room than a `1Gi` volume has; set `wal_keep_size` and `max_wal_size` to fit the volume |
 | `postgres.cnpg.plugins`, `.scheduledBackup` | `[]`, `{}` | Passed to `Cluster.spec.plugins` and a `ScheduledBackup` spec |
 | `extraObjects` | `[]` | Extra manifests, rendered through `tpl` |
 | `valkey.enabled` | `false` | Add Valkey; the edge's `VALKEY_URL` points at it. Other `valkey.*` values go to the [subchart](https://github.com/valkey-io/valkey-helm/tree/main/valkey) |
