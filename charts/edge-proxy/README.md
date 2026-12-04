@@ -59,7 +59,7 @@ All off by default.
 | `networkPolicy.enabled` | Ingress policies. The edge's `http` port admits only `networkPolicy.edgeFrom` (required: what sends traffic to the edge, such as cloudflared). Without it, any pod inside `config.trustedProxies` could reach the edge and set its own client IP. `internal` admits `metricsFrom`; admin's `http` admits the edge pods, the log shipper and autopilot runner when enabled, and `adminFrom`, and its unauthenticated `metrics` port admits only `metricsFrom` |
 | `istio.destinationRule.enabled` | A DestinationRule with `idleTimeout: 60s`, below the edge's `IDLE_TIMEOUT` (75s). Istio's default is 1h, so it reuses connections the edge has closed, and those requests fail with 503 |
 | `metrics.serviceMonitor.enabled`, `metrics.prometheusRule.enabled` | Scraping of the edge's and admin's `/metrics`, and the alerts from the [monitoring guide](https://github.com/chrisleekr/edge-proxy/blob/main/docs/operate/monitoring.md) scoped to this release's edges and admin. The rules require the ServiceMonitor |
-| `route.admin.enabled` | An HTTPRoute to admin, with optional `filters` (see `values.yaml` for the Istio `X-Forwarded-For` filter that sign-in throttling needs) |
+| `route.admin.enabled` | An HTTPRoute to admin, with optional `filters` (see `values.yaml` for the Istio `X-Forwarded-For` filter that sign-in throttling needs). Of admin's `/v1` API it forwards only `/v1/mcp`, for people's MCP clients; edges, the log shipper and the autopilot runner use admin's Service |
 | `route.admin.oauth2Proxy.enabled` | An Istio `CUSTOM` AuthorizationPolicy in the gateway's namespace that sends admin's hosts through an ext_authz provider such as oauth2-proxy |
 
 ## Availability

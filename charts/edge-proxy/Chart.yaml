@@ -3,7 +3,7 @@ name: edge-proxy
 description: >-
   A Helm chart for Edge Proxy, a policy-enforcing reverse proxy that sits between a CDN and the load balancer or gateway that routes your services, and its admin service
 type: application
-version: 0.7.3
+version: 0.7.4
 # matchLabelKeys in the edge topology spread is on by default from 1.27.
 kubeVersion: ">=1.27.0-0"
 appVersion: "1.5.0"
@@ -27,6 +27,8 @@ keywords:
   - kubernetes
 annotations:
   artifacthub.io/changes: |
+    - kind: security
+      description: "The admin HTTPRoute forwards only /v1/mcp of admin's /v1 API, so edge, log shipper and autopilot tokens work only inside the cluster, through admin's Service."
     - kind: added
       description: "Set PostgreSQL parameters on the bundled CloudNativePG Cluster with postgres.cnpg.parameters"
     - kind: changed

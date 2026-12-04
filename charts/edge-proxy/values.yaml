@@ -421,7 +421,8 @@ metrics:
 
 route:
   # admin is an HTTPRoute to admin. Admin's session cookie is Secure, so attach
-  # it to an HTTPS listener only.
+  # it to an HTTPS listener only. Of admin's /v1 API it forwards only /v1/mcp:
+  # edges, the log shipper and the autopilot runner use admin's Service.
   admin:
     enabled: false
     parentRefs: []
