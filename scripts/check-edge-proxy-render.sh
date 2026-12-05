@@ -219,6 +219,11 @@ grep -qF '$labels.exported_job' <<<"$jobsum" || fail charts/edge-proxy/templates
 # 13. The oauth2-proxy gate lives in the gateway's namespace, targets the
 #     Gateway, and covers each admin host with and without a port. It cannot
 #     be enabled without the route whose hosts it matches.
+# Service tokens work only inside the cluster: of /v1, the route forwards only
+# /v1/mcp, and both forwarding rules keep the X-Forwarded-For filter.
+route=$(yq e -N 'select(.kind == "HTTPRoute")' "$rendered")
+[ "$(yq e '[.spec.rules[] | (.matches[0].path.type // "none") + " " + (.matches[0].path.value // "-") + " " + (.backendRefs // [] | length | tostring) + " " + (.filters // [] | length | tostring)] | join(",")' <<<"$route")" = "PathPrefix /v1 0 0,Exact /v1/mcp 1 1,none - 1 1" ] \
+  || fail charts/edge-proxy/templates/admin-route.yaml "the admin route must forward /v1/mcp and everything outside /v1, and nothing else under /v1"
 gate=$(yq e -N 'select(.kind == "AuthorizationPolicy")' "$rendered")
 [ "$(yq e '.metadata.namespace + "/" + .spec.targetRefs[0].name + "/" + .spec.action' <<<"$gate")" = "gateway-system/public/CUSTOM" ] \
   || fail charts/edge-proxy/templates/admin-route.yaml "the gate must be a CUSTOM policy on gateway-system/public"

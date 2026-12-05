@@ -21,7 +21,26 @@ spec:
   hostnames:
     {{- toYaml . | nindent 4 }}
   {{- end }}
+  # Edges, the log shipper and the autopilot runner call admin's /v1 API
+  # through its Service, so a leaked service token must not work from outside.
+  # The /v1 rule names no backend and forwards nothing; Exact /v1/mcp wins over
+  # it, so people's MCP clients still reach admin with their own token.
   rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /v1
+    - matches:
+        - path:
+            type: Exact
+            value: /v1/mcp
+      backendRefs:
+        - name: {{ include "edge-proxy.componentName" (dict "ctx" . "suffix" "admin") }}
+          port: 8081
+      {{- with $r.filters }}
+      filters:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
     - backendRefs:
         - name: {{ include "edge-proxy.componentName" (dict "ctx" . "suffix" "admin") }}
           port: 8081
