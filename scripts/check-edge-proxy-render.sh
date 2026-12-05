@@ -229,6 +229,9 @@ gate=$(yq e -N 'select(.kind == "AuthorizationPolicy")' "$rendered")
   || fail charts/edge-proxy/templates/admin-route.yaml "the gate must be a CUSTOM policy on gateway-system/public"
 [ "$(yq e '.spec.rules[0].to[0].operation.hosts | join(",")' <<<"$gate")" = "admin.example.com,admin.example.com:*" ] \
   || fail charts/edge-proxy/templates/admin-route.yaml "the gate must match each admin host with and without a port"
+# iOS fetches home-screen icons without the gate's cookie.
+[ "$(yq e '.spec.rules[0].to[0].operation.notPaths | join(",")' <<<"$gate")" = "/favicon.ico,/favicon.svg,/apple-touch-icon.png,/icon-192.png,/icon-512.png,/manifest.json" ] \
+  || fail charts/edge-proxy/templates/admin-route.yaml "the gate must skip only admin's public icon and manifest files"
 expect_fail "route.admin.oauth2Proxy.enabled needs route.admin.enabled" --set route.admin.oauth2Proxy.enabled=true
 # A route on another Gateway would serve admin without the gate.
 expect_fail "but route.admin.oauth2Proxy.gateway is gateway-system/public" -f "$integrations" --set 'route.admin.parentRefs[0].name=private'
