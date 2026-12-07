@@ -3,10 +3,10 @@ name: edge-proxy
 description: >-
   A Helm chart for Edge Proxy, a policy-enforcing reverse proxy that sits between a CDN and the load balancer or gateway that routes your services, and its admin service
 type: application
-version: 0.7.6
+version: 0.7.7
 # matchLabelKeys in the edge topology spread is on by default from 1.27.
 kubeVersion: ">=1.27.0-0"
-appVersion: "1.6.0"
+appVersion: "1.7.0"
 home: https://github.com/chrisleekr/edge-proxy
 sources:
   - https://github.com/chrisleekr/edge-proxy
@@ -27,6 +27,8 @@ keywords:
   - kubernetes
 annotations:
   artifacthub.io/changes: |
+    - kind: changed
+      description: "Sync to edge-proxy v1.7.0: **edge:** match rules on JSON and form request body fields (#63). Release notes: https://github.com/chrisleekr/edge-proxy/releases/tag/v1.7.0"
     - kind: changed
       description: "Sync to edge-proxy v1.6.0: **admin:** add a read-only admin UI demo on the docs site, and MCP client docs (#55); **admin:** sign in with OpenID Connect providers, and add the Edge Proxy logo (#54); **autopilot:** match replayed calls that differ only in schema defaults (#60). Release notes: https://github.com/chrisleekr/edge-proxy/releases/tag/v1.6.0"
     - kind: security
