@@ -87,7 +87,8 @@ spec:
               ask() { psql -v ON_ERROR_STOP=1 -qAtc "$1"; }
               used=f
               # On its own line, because a failed query inside the if would count as an empty database.
-              migrated=$(ask "select to_regclass('drizzle.__drizzle_migrations') is not null")
+              # Both tables, because a first migration that failed leaves only its own, and must be tried again.
+              migrated=$(ask "select to_regclass('drizzle.__drizzle_migrations') is not null and to_regclass('public.account') is not null")
               if [ "$migrated" = t ]; then
                 used=$(ask "select exists (select from public.account) or exists (select from public.audit_log where action = 'account.reset')")
               fi

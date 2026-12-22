@@ -57,12 +57,14 @@ trap 'rm -rf "$rendered" "$rendered.model" "$rendered.agent" "$stubs"' EXIT
 printf '#!/bin/sh\necho SOC_STORE_KEY=x\n' >"$stubs/docker"
 printf '#!/bin/sh\necho x\n' >"$stubs/openssl"
 chmod +x "$stubs/docker" "$stubs/openssl"
-# The 45th character is a hyphen, which the chart drops too.
-long=soc-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbb
+# The 41st character is a hyphen, which the chart drops too.
+long=soc-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbb
 made=$(PATH="$stubs:$PATH" sh "$chart/make-secrets.sh" "$long" 211 image)
 same 'namespace type of the Secrets' '!!str !!str' "$(yq e -N '.metadata.namespace | tag' - <<<"$made" | xargs)"
 secrets=$(yq e -N '.metadata.name' - <<<"$made" | sort | xargs)
 same 'Secret names of a long release name' "$secrets" "$(helm template "$long" "$chart" -f "$values" | yq e -N 'select(.spec.template) | .spec.template.spec | ((.initContainers // []) + .containers)[] | (.env // [])[] | .valueFrom.secretKeyRef.name | select(. != null)' - | sort -u | xargs)"
+# A longer StatefulSet name gets no pods, because the revision label made from it passes 63 characters.
+same 'StatefulSet names over 52 characters' '' "$(helm template "$long" "$chart" -f "$values" | yq e -N 'select(.kind == "StatefulSet") | .metadata.name | select(length > 52)' - | xargs)"
 # Kubernetes refuses a label that is not a string.
 same 'type of the instance label of a release named true' '!!str' "$(helm template true "$chart" -f "$values" | yq e -N '.metadata.labels."app.kubernetes.io/instance" | tag' - | sort -u | xargs)"
 

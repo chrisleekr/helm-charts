@@ -9,7 +9,7 @@ set -eu
 [ $# = 3 ] || { echo 'usage: sh make-secrets.sh <release> <namespace> <image>' >&2; exit 2; }
 
 # The chart cuts long release names the same way, in soc-platform.fullname.
-prefix=$(printf %.45s "$1")
+prefix=$(printf %.41s "$1")
 prefix=${prefix%-}
 
 master=$(openssl rand -base64 32)

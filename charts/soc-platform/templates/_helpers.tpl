@@ -1,6 +1,7 @@
-{{/* Prefix of every name. Short enough that the longest suffix still fits a 63-character name. */}}
+{{/* Prefix of every name. Kubernetes adds a hash of up to 10 characters to a StatefulSet's name in a label of at most 63, so
+     the longest, <prefix>-clickhouse, must stay within 52. */}}
 {{- define "soc-platform.fullname" -}}
-{{- .Release.Name | trunc 45 | trimSuffix "-" }}
+{{- .Release.Name | trunc 41 | trimSuffix "-" }}
 {{- end }}
 
 {{/* Labels of one component: (dict "ctx" . "component" "api"). */}}
