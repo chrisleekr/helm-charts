@@ -13,7 +13,7 @@ type: application
 # This is the chart version. This version number should be incremented each time you make changes
 # to the chart and its templates, including the app version.
 # Versions are expected to follow Semantic Versioning (https://semver.org/)
-version: 0.24.5
+version: 0.25.0
 # This is the version number of the application being deployed. This version number should be
 # incremented each time you make changes to the application. Versions are not expected to
 # follow Semantic Versioning. They should reflect the version the application is using.
@@ -36,6 +36,8 @@ sources:
 annotations:
   # https://artifacthub.io/docs/topics/annotations/helm/
   artifacthub.io/changes: |
+    - kind: fixed
+      description: "Update model defaults the app no longer knows: `config.triageModel` and `config.digestModel` from `sonnet-4-6` to `sonnet-5-6`, and `config.llmOutputScannerModel` from `haiku-4-5` to `haiku-5-5`. The app dropped the old aliases in v1.18.3 and passes unknown names to the provider unchanged, so installs on the chart defaults sent an invalid model ID. `config.triageMaxTokens` goes from 256 to 4096 and `config.triageTimeoutMs` from 5000 to 20000, matching upstream's v1.19.0 defaults, because Sonnet 5.6 always thinks and thinking tokens count toward the cap. `sonnet-5-6` needs app v1.19.0 or later. Values you set yourself are unchanged: if you set any of these models to `sonnet-4-6` or `haiku-4-5`, change them to a current alias or a full model ID, and if you set the triage limits, check them against the new defaults. On Bedrock, enable access to the new models first."
     - kind: changed
       description: "Sync to github-app v1.19.0: **ai:** default to Claude Sonnet 5.6 and Opus 5.6 (#350); **workflows:** send DISCUSSION_DIGEST_MODEL to isolated runners (#352). Release notes: https://github.com/chrisleekr/github-app/releases/tag/v1.19.0"
     - kind: changed
