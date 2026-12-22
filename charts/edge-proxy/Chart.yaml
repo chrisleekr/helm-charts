@@ -3,10 +3,10 @@ name: edge-proxy
 description: >-
   A Helm chart for Edge Proxy, a policy-enforcing reverse proxy that sits between a CDN and the load balancer or gateway that routes your services, and its admin service
 type: application
-version: 0.7.8
+version: 0.7.9
 # matchLabelKeys in the edge topology spread is on by default from 1.27.
 kubeVersion: ">=1.27.0-0"
-appVersion: "1.8.0"
+appVersion: "1.9.0"
 home: https://github.com/chrisleekr/edge-proxy
 sources:
   - https://github.com/chrisleekr/edge-proxy
@@ -27,6 +27,8 @@ keywords:
   - kubernetes
 annotations:
   artifacthub.io/changes: |
+    - kind: changed
+      description: "Sync to edge-proxy v1.9.0: **admin:** record why a rule changed and draw what a rule does (#72); **autopilot:** default to Claude Opus 5.6 and update dependencies (#75); count rate limits by body fields and match decoded query and body (#71). Release notes: https://github.com/chrisleekr/edge-proxy/releases/tag/v1.9.0"
     - kind: changed
       description: "Sync to edge-proxy v1.8.0: scope rules to hosts and let a host rule replace a shared rate limit (#67). Release notes: https://github.com/chrisleekr/edge-proxy/releases/tag/v1.8.0"
     - kind: changed
