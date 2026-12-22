@@ -112,11 +112,13 @@ on the API endpoint's TCP port. Append the policy to any existing
 
 The api does not start when the database is empty but the dumps volume holds dumps, because the database was lost. These steps load a dump into the empty database. They replace the database `soc`, so do not run them against one you want to keep. ClickHouse is not touched. You need the master key the dump was made with, because the secrets in the dump open with no other key.
 
-1. Set the namespace and the release name, and stop the api so it neither dumps nor migrates during the restore. If Argo CD manages the release, turn off automated sync first.
+1. Set the namespace and the release name, and stop everything but the databases, so nothing dumps, migrates or accepts events during the restore. If Argo CD manages the release, turn off automated sync first.
 
    ```sh
    ns=soc-platform release=soc-platform
-   kubectl -n "$ns" scale deployment "$release-api" --replicas=0
+   # The chart cuts long release names the same way.
+   release=$(printf %.41s "$release"); release=${release%-}
+   for role in api detector investigator egress puller aggregator; do kubectl -n "$ns" scale deployment "$release-$role" --replicas=0; done
    ```
 
 2. Start a pod that can read the dumps, with the same image as PostgreSQL, and list them.
@@ -157,11 +159,15 @@ The api does not start when the database is empty but the dumps volume holds dum
    kubectl -n "$ns" exec "$release-postgres-0" -- psql -U soc_owner -d soc -v ON_ERROR_STOP=1 -c 'delete from public.sessions'
    ```
 
-5. Remove the pod and start the api. Its migration creates the logins again with the passwords in your Secret. Then turn automated sync back on.
+5. Remove the pod and start the api alone. Its migration creates the logins again with the passwords in your Secret.
 
    ```sh
    kubectl -n "$ns" delete pod soc-dumps
    kubectl -n "$ns" scale deployment "$release-api" --replicas=1
    ```
 
-A device token or a secret you revoked after the dump was made works again until you revoke it again.
+6. Sign in and revoke again every device token and secret you revoked after the dump was made, because the dump brings them back. Then start the rest, and turn automated sync back on.
+
+   ```sh
+   for role in detector investigator egress puller aggregator; do kubectl -n "$ns" scale deployment "$release-$role" --replicas=1; done
+   ```
