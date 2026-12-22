@@ -1,0 +1,21 @@
+# Mirror of .github/workflows/lint-soc-platform.yml.
+#
+# alpine/helm:3.20.0 already ships bash and yq (mikefarah v4).
+soc-platform:
+  stage: lint
+  image:
+    name: alpine/helm:3.20.0
+    # The image's ENTRYPOINT is helm; an empty one restores the shell.
+    # https://docs.gitlab.com/runner/executors/docker/#configure-a-docker-entrypoint
+    entrypoint: [""]
+  interruptible: true
+  rules:
+    - changes:
+        paths:
+          - charts/soc-platform/**/*
+          - scripts/check-soc-platform-render.sh
+          - .gitlab/ci/lint-soc-platform.yml
+          - .gitlab-ci.yml
+        compare_to: refs/heads/main
+  script:
+    - bash scripts/check-soc-platform-render.sh

@@ -1,0 +1,19 @@
+# Render fixture only. Never deploy it: the image does not exist.
+image:
+  repository: registry.example.net/soc-platform
+  tag: ci
+origin: https://soc.example.net
+route:
+  ui:
+    enabled: true
+    parentRefs: [{name: private, sectionName: ui}]
+    hostnames: [soc.example.net]
+  intake:
+    enabled: true
+    parentRefs: [{name: private, sectionName: intake}]
+    hostnames: [soc.example.net]
+networkPolicy:
+  ingressFrom:
+    - podSelector:
+        matchLabels:
+          gateway.networking.k8s.io/gateway-name: private

@@ -1,0 +1,149 @@
+# Run make-secrets.sh once before the first install. Pods wait until its two Secrets exist.
+
+# The SOC platform image. No public image exists yet, so set both.
+image:
+  repository: ""
+  # A tag, or tag@sha256:<digest>.
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# The one address the operator opens, such as https://soc.example.net, with no path or trailing slash. The SOC answers
+# only there, and passkeys need it to be https.
+origin: ""
+
+# Placement of the server pods, including the databases. Node collectors ignore this placement.
+nodeSelector: {}
+tolerations: []
+
+# The five roles share one image. Each takes resources and extraEnv, a list of env entries that can read your own Secrets.
+# Mail settings go on the api as SOC_SMTP_HOST, SOC_SMTP_PORT, SOC_SMTP_USER, SOC_SMTP_PASSWORD and SOC_SMTP_FROM.
+# AI provider keys kept outside the SOC go on the investigator as SOC_SECRET_<NAME>.
+roles:
+  api:
+    resources:
+      requests: {cpu: 50m, memory: 128Mi}
+    extraEnv: []
+  detector:
+    resources:
+      requests: {cpu: 50m, memory: 128Mi}
+    extraEnv: []
+  investigator:
+    resources:
+      requests: {cpu: 50m, memory: 128Mi}
+    extraEnv: []
+  egress:
+    resources:
+      requests: {cpu: 10m, memory: 96Mi}
+    extraEnv: []
+  puller:
+    resources:
+      requests: {cpu: 50m, memory: 128Mi}
+    extraEnv: []
+
+# Receives events from hosts and tools, and writes them to ClickHouse. The SOC image carries the config of this image and
+# of ClickHouse, so keep all three images below equal to the ones in the SOC platform's compose.yaml.
+aggregator:
+  image: timberio/vector:0.63.0-distroless-static@sha256:44d58adfe4f30fee3e4a565c6c196a5b51f8407790e7cd2980adc666bdd997c8
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+
+postgres:
+  image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+  persistence:
+    size: 10Gi
+    # Empty uses the cluster's default StorageClass.
+    storageClass: ""
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+
+clickhouse:
+  image: clickhouse/clickhouse-server:26.8.53.10@sha256:ffea3aaf3d96082f9fc42eae17d95f48896ad143229ffb8e05fc0a002c482f58
+  persistence:
+    size: 50Gi
+    storageClass: ""
+  resources:
+    requests: {cpu: 100m, memory: 768Mi}
+  # Extra volumes and mounts, for example to replace the ClickHouse binary on a CPU the official image does not support.
+  extraVolumes: []
+  extraVolumeMounts: []
+
+# PostgreSQL dumps, taken each time the api starts. One is kept per schema version, and the newest three stay.
+dumps:
+  persistence:
+    size: 5Gi
+    storageClass: ""
+
+# An optional local model for screening events, served by llama.cpp to the egress role alone. A Job downloads the files, so
+# the server has no way out. Every file here is offered under its name and one is loaded at a time: the one named as the
+# model in the SOC's Settings. To use it, add a provider profile there with runtime openai, provider llama_cpp, private
+# addresses allowed, no sign-in and the base URL http://<release>-model:8080/v1.
+# When the files change, plain Helm stops the old server first, so there is no model until the download ends. Argo CD
+# keeps the old server until then. Sync with pruning there: a finished Job left behind is not run again, so going back to
+# an earlier list of files would download nothing.
+model:
+  enabled: false
+  image: ghcr.io/ggml-org/llama.cpp:server@sha256:1643806f19c11bb7fbc84716d09ca3a7ee66b39b944e53d05e84e7e8d04340c6
+  # GGUF files. Give different files different names, because the SOC keeps its results by model name. A file removed here
+  # is deleted from the volume.
+  # - name: Qwen3.5-0.8B-Q8_0
+  #   url: https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0/Qwen3.5-0.8B-Q8_0.gguf
+  #   sha256: 0ad885ffd4bb022fc4f0d33a3308fa108ef8613159d3b3a67e23abca056b7a6c
+  files: []
+  # For a machine short of memory. Without --no-repack, llama.cpp answers faster and holds a second copy of the model.
+  args: [--ctx-size, "4608", --parallel, "1", --batch-size, "128", --ubatch-size, "128", --cache-ram, "0", --no-repack]
+  # The model file itself counts towards a memory limit. A limit below its size makes the model very slow.
+  resources:
+    requests: {cpu: 100m, memory: 384Mi}
+  priorityClassName: ""
+  # The download and the server share this volume, so on several nodes set nodeSelector to keep both on one.
+  persistence:
+    size: 10Gi
+    storageClass: ""
+
+# Collect this cluster's logs over the protected internal network. See README.md for the soc-agent
+# namespace, existing Secret with device_token and metadata reader's API server egress policy.
+kubernetesAgent:
+  enabled: false
+  existingSecret: ""
+  # Extra taints both collectors can tolerate. The control-plane toleration is always included.
+  tolerations: []
+
+# Gateway API routes. The api is the operator's page and must stay off the public internet. The intake is where hosts
+# send events and checks a token per host.
+route:
+  ui:
+    enabled: false
+    parentRefs: []
+    hostnames: []
+  intake:
+    enabled: false
+    parentRefs: []
+    hostnames: []
+
+# Each pod accepts only the connections it needs. The detector and the investigator read hostile events and have no way
+# out, not even DNS. The api, egress, puller and the model download may connect to any address.
+# Needs a network plugin that enforces NetworkPolicy, and Services with IPv4 addresses.
+networkPolicy:
+  enabled: true
+  # Peers allowed to reach the UI and the intake, such as the pods of your gateway.
+  ingressFrom: []
+  # Peers allowed to reach the intake alone. A gateway that is open to the internet belongs here and not above.
+  intakeFrom: []
+  # The cluster's DNS pods.
+  dnsTo:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          k8s-app: kube-dns
+  # Extra egress rules for the egress role, which carries every model call. Some network plugins, such as Cilium, do not
+  # count a pod as an address, so a model this chart does not run needs a rule here when it is in the same cluster:
+  # - to:
+  #     - podSelector: {matchLabels: {app.kubernetes.io/name: my-model}}
+  #   ports: [{protocol: TCP, port: 8080}]
+  egressTo: []
+
+# Manifests rendered with the chart, through tpl, such as a Gateway, a Certificate or a PersistentVolume.
+extraObjects: []

@@ -1,0 +1,20 @@
+apiVersion: v2
+name: soc-platform
+description: A Helm chart for SOC platform, a self-hosted Security Operations Centre for one operator, with its PostgreSQL and ClickHouse databases
+type: application
+version: 0.1.0
+# No public image yet, so image.repository and image.tag must be set.
+appVersion: "0.0.0"
+home: https://github.com/chrisleekr/helm-charts
+maintainers:
+  - name: Chris Lee
+    url: https://github.com/chrisleekr
+keywords:
+  - security
+  - siem
+  - soc
+  - kubernetes
+annotations:
+  artifacthub.io/changes: |
+    - kind: added
+      description: "Initial release."

@@ -1,0 +1,27 @@
+{{- $root := . }}
+{{- range $name, $target := dict "ui" (dict "component" "api" "port" 3000) "intake" (dict "component" "aggregator" "port" 8080) }}
+{{- $route := index $root.Values.route $name }}
+{{- if $route.enabled }}
+{{- if not $route.parentRefs }}
+{{- fail (printf "route.%s.parentRefs is empty, so the route would serve nothing. Name your Gateway." $name) }}
+{{- end }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ include "soc-platform.fullname" $root }}-{{ $name }}
+  labels:
+    {{- include "soc-platform.labels" (dict "ctx" $root "component" $target.component) | nindent 4 }}
+spec:
+  parentRefs:
+    {{- toYaml $route.parentRefs | nindent 4 }}
+  {{- with $route.hostnames }}
+  hostnames:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    - backendRefs:
+        - name: {{ include "soc-platform.fullname" $root }}-{{ $target.component }}
+          port: {{ $target.port }}
+{{- end }}
+{{- end }}
