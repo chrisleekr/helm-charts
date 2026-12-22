@@ -1,8 +1,12 @@
 {{- $root := . }}
 {{- $policy := .Values.networkPolicy }}
 {{- if $policy.enabled }}
-{{- if and (or .Values.route.ui.enabled .Values.route.intake.enabled) (not $policy.ingressFrom) }}
-{{- fail "networkPolicy.ingressFrom is empty while a route is enabled, so the gateway could not reach the SOC. List the gateway's peers." }}
+{{- if and .Values.route.ui.enabled (not $policy.ingressFrom) }}
+{{- fail "networkPolicy.ingressFrom is empty while route.ui is enabled, so the gateway could not reach the UI. List the gateway's peers." }}
+{{- end }}
+{{- $intakeFrom := concat ($policy.ingressFrom | default list) ($policy.intakeFrom | default list) }}
+{{- if and .Values.route.intake.enabled (not $intakeFrom) }}
+{{- fail "networkPolicy.ingressFrom and networkPolicy.intakeFrom are empty while route.intake is enabled, so the gateway could not reach the intake. List the gateway's peers." }}
 {{- end }}
 {{- /* Every connection between the SOC's pods. The receiving pod refuses a path missing here, and so does the sending pod unless it may reach any address. */}}
 {{- $paths := list
@@ -33,7 +37,7 @@
 {{- end }}
 {{- $components = concat $components $agents }}
 {{- end }}
-{{- $outside := dict "api" 3000 "aggregator" 8080 }}
+{{- $outside := dict "api" (dict "from" $policy.ingressFrom "port" 3000) "aggregator" (dict "from" $intakeFrom "port" 8080) }}
 {{- range $component := $components }}
 {{- $ctx := dict "ctx" $root "component" $component }}
 ---
@@ -67,11 +71,13 @@ spec:
         - { protocol: TCP, port: {{ .port }} }
     {{- end }}
     {{- end }}
-    {{- if and (hasKey $outside $component) $policy.ingressFrom }}
+    {{- with index $outside $component }}
+    {{- if .from }}
     - from:
-        {{- toYaml $policy.ingressFrom | nindent 8 }}
+        {{- toYaml .from | nindent 8 }}
       ports:
-        - { protocol: TCP, port: {{ index $outside $component }} }
+        - { protocol: TCP, port: {{ .port }} }
+    {{- end }}
     {{- end }}
   egress:
     {{- range $paths }}

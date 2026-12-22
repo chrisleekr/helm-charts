@@ -8,6 +8,10 @@
 set -eu
 [ $# = 3 ] || { echo 'usage: sh make-secrets.sh <release> <namespace> <image>' >&2; exit 2; }
 
+# The chart cuts long release names the same way, in soc-platform.fullname.
+prefix=$(printf %.45s "$1")
+prefix=${prefix%-}
+
 master=$(openssl rand -base64 32)
 store=$(printf 'SOC_MASTER_KEY=%s\n' "$master" | docker run --rm -i "$3" store-key)
 case $store in
@@ -28,7 +32,7 @@ cat <<EOF
 apiVersion: v1
 kind: Secret
 metadata:
-  name: $1-master-key
+  name: $prefix-master-key
   namespace: $2
 stringData:
   SOC_MASTER_KEY: "$master"
@@ -36,7 +40,7 @@ stringData:
 apiVersion: v1
 kind: Secret
 metadata:
-  name: $1-passwords
+  name: $prefix-passwords
   namespace: $2
 stringData:
   SOC_STORE_KEY: "${store#SOC_STORE_KEY=}"$passwords

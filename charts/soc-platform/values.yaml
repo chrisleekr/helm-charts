@@ -78,6 +78,9 @@ dumps:
 # the server has no way out. Every file here is offered under its name and one is loaded at a time: the one named as the
 # model in the SOC's Settings. To use it, add a provider profile there with runtime openai, provider llama_cpp, private
 # addresses allowed, no sign-in and the base URL http://<release>-model:8080/v1.
+# When the files change, plain Helm stops the old server first, so there is no model until the download ends. Argo CD
+# keeps the old server until then. Sync with pruning there: a finished Job left behind is not run again, so going back to
+# an earlier list of files would download nothing.
 model:
   enabled: false
   image: ghcr.io/ggml-org/llama.cpp:server@sha256:1643806f19c11bb7fbc84716d09ca3a7ee66b39b944e53d05e84e7e8d04340c6
@@ -125,6 +128,8 @@ networkPolicy:
   enabled: true
   # Peers allowed to reach the UI and the intake, such as the pods of your gateway.
   ingressFrom: []
+  # Peers allowed to reach the intake alone. A gateway that is open to the internet belongs here and not above.
+  intakeFrom: []
   # The cluster's DNS pods.
   dnsTo:
     - namespaceSelector:

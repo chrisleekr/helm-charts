@@ -28,6 +28,7 @@ helm template soc "$chart" -f "$values" >"$rendered"
 expect_fail 'image.repository and image.tag are required' --set image.tag=
 expect_fail 'origin is required' --set origin=
 expect_fail 'networkPolicy.ingressFrom is empty' --set networkPolicy.ingressFrom=null
+expect_fail 'networkPolicy.ingressFrom and networkPolicy.intakeFrom are empty' --set networkPolicy.ingressFrom=null --set route.ui.enabled=false
 expect_fail 'route.ui.parentRefs is empty' --set route.ui.parentRefs=null
 
 # users <secret key>: the containers that read it.
@@ -49,6 +50,19 @@ made=$(sed -n 's/^for name in \(.*\); do$/\1/p' "$chart/make-secrets.sh" | xargs
 made=$(printf '%s\n' "$made" soc-master-key/SOC_MASTER_KEY soc-passwords/SOC_STORE_KEY | sort | xargs)
 read_keys=$(yq e -N 'select(.spec.template) | .spec.template.spec | ((.initContainers // []) + .containers)[] | (.env // [])[] | select(.valueFrom.secretKeyRef) | .valueFrom.secretKeyRef | .name + "/" + .key' "$rendered" | sort -u | xargs)
 same 'secret values read and made' "$made" "$read_keys"
+
+# A long release name is cut in the script as it is in the chart. Stubs, because the script runs the SOC image.
+stubs=$(mktemp -d)
+trap 'rm -rf "$rendered" "$rendered.model" "$rendered.agent" "$stubs"' EXIT
+printf '#!/bin/sh\necho SOC_STORE_KEY=x\n' >"$stubs/docker"
+printf '#!/bin/sh\necho x\n' >"$stubs/openssl"
+chmod +x "$stubs/docker" "$stubs/openssl"
+# The 45th character is a hyphen, which the chart drops too.
+long=soc-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbb
+secrets=$(PATH="$stubs:$PATH" sh "$chart/make-secrets.sh" "$long" security image | yq e -N '.metadata.name' - | sort | xargs)
+same 'Secret names of a long release name' "$secrets" "$(helm template "$long" "$chart" -f "$values" | yq e -N 'select(.spec.template) | .spec.template.spec | ((.initContainers // []) + .containers)[] | (.env // [])[] | .valueFrom.secretKeyRef.name | select(. != null)' - | sort -u | xargs)"
+# Kubernetes refuses a label that is not a string.
+same 'type of the instance label of a release named true' '!!str' "$(helm template true "$chart" -f "$values" | yq e -N '.metadata.labels."app.kubernetes.io/instance" | tag' - | sort -u | xargs)"
 
 # Only these three may leave the cluster. The detector and the investigator read hostile events.
 outbound=$(yq e -N 'select(.kind == "NetworkPolicy") | select([.spec.egress[].to[] | has("ipBlock")] | any) | .metadata.labels."app.kubernetes.io/component"' "$rendered" | sort | xargs)
@@ -87,6 +101,9 @@ done
 # The gateway may reach the public intake port and never the private ones beside it.
 intake=$(yq e -N 'select(.kind == "NetworkPolicy" and .metadata.labels."app.kubernetes.io/component" == "aggregator") | .spec.ingress[] | select(.from[0].podSelector.matchLabels | has("gateway.networking.k8s.io/gateway-name")) | .ports[].port' "$rendered" | xargs)
 same 'aggregator ports open to the gateway' '8080' "$intake"
+# A public gateway may be let in to the intake without reaching the operator's page.
+intake_only=$(helm template soc "$chart" -f "$values" --set 'networkPolicy.intakeFrom[0].podSelector.matchLabels.app=public' | yq e -N 'select(.kind == "NetworkPolicy") | select([.spec.ingress[].from[] | .podSelector.matchLabels.app == "public"] | any) | .metadata.labels."app.kubernetes.io/component"' - | xargs)
+same 'pods an intake-only peer reaches' 'aggregator' "$intake_only"
 private=$(yq e -N 'select(.kind == "NetworkPolicy" and .metadata.labels."app.kubernetes.io/component" == "aggregator") | .spec.ingress[] | select(.from[0].podSelector.matchLabels | has("app.kubernetes.io/component")) | .from[0].podSelector.matchLabels."app.kubernetes.io/component" + ":" + (.ports[0].port | tostring)' "$rendered" | sort | xargs)
 same 'private aggregator ports' 'api:8083 puller:8081 puller:8082' "$private"
 

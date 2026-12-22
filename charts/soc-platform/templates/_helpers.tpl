@@ -6,7 +6,7 @@
 {{/* Labels of one component: (dict "ctx" . "component" "api"). */}}
 {{- define "soc-platform.selectorLabels" -}}
 app.kubernetes.io/name: {{ .ctx.Chart.Name }}
-app.kubernetes.io/instance: {{ .ctx.Release.Name }}
+app.kubernetes.io/instance: {{ .ctx.Release.Name | quote }}
 app.kubernetes.io/component: {{ .component }}
 {{- end }}
 

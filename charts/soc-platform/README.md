@@ -101,7 +101,67 @@ on the API endpoint's TCP port. Append the policy to any existing
   it again. Provision a new named Secret and change `existingSecret` to roll
   both collectors. Vector reads the token at startup. Allow for a gap during
   rotation and token sync, then verify ingestion before retiring the old Secret.
-- Set `kubernetesAgent.enabled` to `false` to stop collection. The externally
+- Set `kubernetesAgent.enabled` to `false` to stop collection. With Argo CD, sync
+  with pruning, because without it the collectors stay and keep sending. Check
+  that `kubectl -n soc-agent get daemonsets` lists neither. The externally
   managed namespace, Secrets and node checkpoints remain. Remove the device
   separately to revoke the token. A Helm sync cannot re-register it. After a
   database restore, recheck any revocations made since the backup.
+
+# Restore PostgreSQL from a dump
+
+The api does not start when the database is empty but the dumps volume holds dumps, because the database was lost. These steps load a dump into the empty database. They replace the database `soc`, so do not run them against one you want to keep. ClickHouse is not touched. You need the master key the dump was made with, because the secrets in the dump open with no other key.
+
+1. Set the namespace and the release name, and stop the api so it neither dumps nor migrates during the restore. If Argo CD manages the release, turn off automated sync first.
+
+   ```sh
+   ns=soc-platform release=soc-platform
+   kubectl -n "$ns" scale deployment "$release-api" --replicas=0
+   ```
+
+2. Start a pod that can read the dumps, with the same image as PostgreSQL, and list them.
+
+   ```sh
+   kubectl -n "$ns" apply -f - <<EOF
+   apiVersion: v1
+   kind: Pod
+   metadata: {name: soc-dumps}
+   spec:
+     restartPolicy: Never
+     automountServiceAccountToken: false
+     securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
+     containers:
+       - name: dumps
+         image: $(kubectl -n "$ns" get statefulset "$release-postgres" -o jsonpath='{.spec.template.spec.containers[0].image}')
+         command: [sleep, infinity]
+         securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+         volumeMounts: [{name: dumps, mountPath: /dumps, readOnly: true}]
+     volumes: [{name: dumps, persistentVolumeClaim: {claimName: $release-dumps}}]
+   EOF
+   kubectl -n "$ns" wait --for=condition=Ready pod/soc-dumps
+   kubectl -n "$ns" exec soc-dumps -- ls -l /dumps
+   ```
+
+3. Create the group roles. A dump holds grants to them but not the roles themselves, and the migrations that create them do not run again on a restored database.
+
+   ```sh
+   for role in soc_app soc_puller_app soc_detector_app soc_investigator_app soc_egress_app; do echo "select 'create role $role nologin' where not exists (select from pg_roles where rolname = '$role') \gexec"; done | kubectl -n "$ns" exec -i "$release-postgres-0" -- psql -U soc_owner -d postgres -v ON_ERROR_STOP=1
+   ```
+
+4. Replace the empty database with the dump you chose, and end the sign-in sessions it holds.
+
+   ```sh
+   dump=soc-<version>.dump
+   kubectl -n "$ns" exec "$release-postgres-0" -- psql -U soc_owner -d postgres -v ON_ERROR_STOP=1 -c 'drop database if exists soc with (force)'
+   kubectl -n "$ns" exec soc-dumps -- cat "/dumps/$dump" | kubectl -n "$ns" exec -i "$release-postgres-0" -- pg_restore -U soc_owner -d postgres --create --exit-on-error
+   kubectl -n "$ns" exec "$release-postgres-0" -- psql -U soc_owner -d soc -v ON_ERROR_STOP=1 -c 'delete from public.sessions'
+   ```
+
+5. Remove the pod and start the api. Its migration creates the logins again with the passwords in your Secret. Then turn automated sync back on.
+
+   ```sh
+   kubectl -n "$ns" delete pod soc-dumps
+   kubectl -n "$ns" scale deployment "$release-api" --replicas=1
+   ```
+
+A device token or a secret you revoked after the dump was made works again until you revoke it again.
