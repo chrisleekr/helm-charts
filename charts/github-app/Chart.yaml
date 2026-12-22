@@ -13,7 +13,7 @@ type: application
 # This is the chart version. This version number should be incremented each time you make changes
 # to the chart and its templates, including the app version.
 # Versions are expected to follow Semantic Versioning (https://semver.org/)
-version: 0.24.4
+version: 0.25.0
 # This is the version number of the application being deployed. This version number should be
 # incremented each time you make changes to the application. Versions are not expected to
 # follow Semantic Versioning. They should reflect the version the application is using.
@@ -36,6 +36,8 @@ sources:
 annotations:
   # https://artifacthub.io/docs/topics/annotations/helm/
   artifacthub.io/changes: |
+    - kind: fixed
+      description: "Update model defaults the app no longer knows: `config.triageModel` and `config.digestModel` from `sonnet-4-6` to `sonnet-5-6`, and `config.llmOutputScannerModel` from `haiku-4-5` to `haiku-5-5`. The app dropped the old aliases in v1.18.3 and passes unknown names to the provider unchanged, so installs on the chart defaults sent an invalid model ID. `config.triageMaxTokens` goes from 256 to 4096 and `config.triageTimeoutMs` from 5000 to 20000, matching upstream's v1.19.0 defaults, because Sonnet 5.6 always thinks and thinking tokens count toward the cap. `sonnet-5-6` needs app v1.19.0 or later. Values you set yourself are unchanged."
     - kind: changed
       description: "Sync to github-app v1.18.4: **deps:** bump octokit to 5.0.7 and narrow REST IDs to number (#345); **docker:** patch glibc, zstd and zlib and scope-ignore npm-bundled tar (#344); **security:** lock down fork PR runs and gate webhook senders by ALLOWED_OWNERS (#339). Release notes: https://github.com/chrisleekr/github-app/releases/tag/v1.18.4"
     - kind: changed
