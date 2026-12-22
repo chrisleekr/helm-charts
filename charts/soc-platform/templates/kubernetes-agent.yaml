@@ -1,0 +1,137 @@
+{{- if .Values.kubernetesAgent.enabled }}
+{{- $root := . }}
+{{- $full := include "soc-platform.fullname" . }}
+{{- $secret := required "kubernetesAgent.existingSecret is required when collection is enabled" (trim .Values.kubernetesAgent.existingSecret) }}
+{{- /* One installation per cluster. The collectors share the host's checkpoint directories. */}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: soc-agent
+  namespace: soc-agent
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: soc-agent
+rules:
+  - apiGroups: [""]
+    resources: [pods, namespaces, nodes]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: soc-agent
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: soc-agent
+subjects:
+  - kind: ServiceAccount
+    name: soc-agent
+    namespace: soc-agent
+{{- range $component := list "agent" "agent-audit" }}
+{{- $ctx := dict "ctx" $root "component" $component }}
+{{- $audit := eq $component "agent-audit" }}
+{{- $source := ternary "audit.yaml" "vector.yaml" $audit }}
+{{- $logs := ternary "/var/log/kubernetes/audit" "/var/log/pods" $audit }}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: soc-{{ $component }}
+  namespace: soc-agent
+  labels:
+    {{- include "soc-platform.labels" $ctx | nindent 4 }}
+  annotations:
+    # A missing agent credential must not hold up the server.
+    argocd.argoproj.io/sync-wave: "5"
+spec:
+  selector:
+    matchLabels:
+      {{- include "soc-platform.selectorLabels" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "soc-platform.selectorLabels" $ctx | nindent 8 }}
+        vector.dev/exclude: "true"
+      annotations:
+        soc-agent/intake: http://{{ $full }}-aggregator.{{ $root.Release.Namespace }}.svc:8080/
+    spec:
+      automountServiceAccountToken: {{ not $audit }}
+      {{- with $root.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+        {{- with $root.Values.kubernetesAgent.tolerations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- if $audit }}
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: Exists
+      {{- else }}
+      serviceAccountName: soc-agent
+      {{- end }}
+      securityContext:
+        seccompProfile: { type: RuntimeDefault }
+      initContainers:
+        {{- $copy := printf "cp /app/apps/server/dist/catalog/kubernetes/agent/%s /config/vector.yaml" $source }}
+        {{- include "soc-platform.copyConfig" (dict "ctx" $root "script" $copy) | nindent 8 }}
+      containers:
+        - name: vector
+          image: {{ $root.Values.aggregator.image | quote }}
+          args: [--config, /etc/vector/config/vector.yaml]
+          env:
+            - name: VECTOR_SELF_NODE_NAME
+              valueFrom:
+                fieldRef: { fieldPath: spec.nodeName }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 512Mi }
+          securityContext:
+            # Node logs are readable only by their owner.
+            runAsUser: 0
+            readOnlyRootFilesystem: true
+            {{- include "soc-platform.containerSecurity" $root | nindent 12 }}
+          volumeMounts:
+            - { name: config, mountPath: /etc/vector/config, readOnly: true }
+            - { name: soc, mountPath: /etc/vector/soc, readOnly: true }
+            - { name: logs, mountPath: {{ $logs | quote }}, readOnly: true }
+            - { name: data, mountPath: /var/lib/vector }
+      volumes:
+        - name: config
+          emptyDir: {}
+        - name: soc
+          projected:
+            defaultMode: 256
+            sources:
+              - secret:
+                  name: {{ $secret | quote }}
+                  items:
+                    - { key: device_token, path: device_token }
+              - downwardAPI:
+                  items:
+                    - path: intake_url
+                      fieldRef:
+                        fieldPath: metadata.annotations['soc-agent/intake']
+        - name: logs
+          hostPath:
+            path: {{ $logs | quote }}
+            {{- if $audit }}
+            type: DirectoryOrCreate
+            {{- end }}
+        - name: data
+          hostPath:
+            path: /var/lib/soc-kubernetes-{{ $component }}
+            type: DirectoryOrCreate
+{{- end }}
+{{- end }}

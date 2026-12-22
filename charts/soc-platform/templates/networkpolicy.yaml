@@ -1,0 +1,108 @@
+{{- $root := . }}
+{{- $policy := .Values.networkPolicy }}
+{{- if $policy.enabled }}
+{{- if and (or .Values.route.ui.enabled .Values.route.intake.enabled) (not $policy.ingressFrom) }}
+{{- fail "networkPolicy.ingressFrom is empty while a route is enabled, so the gateway could not reach the SOC. List the gateway's peers." }}
+{{- end }}
+{{- /* Every connection between the SOC's pods. The receiving pod refuses a path missing here, and so does the sending pod unless it may reach any address. */}}
+{{- $paths := list
+  (dict "from" "api" "to" "postgres" "port" 5432)
+  (dict "from" "detector" "to" "postgres" "port" 5432)
+  (dict "from" "investigator" "to" "postgres" "port" 5432)
+  (dict "from" "egress" "to" "postgres" "port" 5432)
+  (dict "from" "puller" "to" "postgres" "port" 5432)
+  (dict "from" "api" "to" "clickhouse" "port" 8123)
+  (dict "from" "detector" "to" "clickhouse" "port" 8123)
+  (dict "from" "investigator" "to" "clickhouse" "port" 8123)
+  (dict "from" "puller" "to" "clickhouse" "port" 8123)
+  (dict "from" "aggregator" "to" "clickhouse" "port" 8123)
+  (dict "from" "puller" "to" "aggregator" "port" 8081)
+  (dict "from" "puller" "to" "aggregator" "port" 8082)
+  (dict "from" "api" "to" "aggregator" "port" 8083)
+  (dict "from" "investigator" "to" "egress" "port" 3000)
+}}
+{{- $components := list "postgres" "clickhouse" "aggregator" "api" "detector" "investigator" "egress" "puller" }}
+{{- if .Values.model.enabled }}
+{{- $paths = append $paths (dict "from" "egress" "to" "model" "port" 8080) }}
+{{- $components = concat $components (list "model" "model-download") }}
+{{- end }}
+{{- $agents := list "agent" "agent-audit" }}
+{{- if .Values.kubernetesAgent.enabled }}
+{{- range $agent := $agents }}
+{{- $paths = append $paths (dict "from" $agent "to" "aggregator" "port" 8080) }}
+{{- end }}
+{{- $components = concat $components $agents }}
+{{- end }}
+{{- $outside := dict "api" 3000 "aggregator" 8080 }}
+{{- range $component := $components }}
+{{- $ctx := dict "ctx" $root "component" $component }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "soc-platform.fullname" $root }}-{{ $component }}
+  {{- if has $component $agents }}
+  namespace: soc-agent
+  {{- end }}
+  labels:
+    {{- include "soc-platform.labels" $ctx | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "soc-platform.selectorLabels" $ctx | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    {{- range $paths }}
+    {{- if eq .to $component }}
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "soc-platform.selectorLabels" (dict "ctx" $root "component" .from) | nindent 14 }}
+          {{- if has .from $agents }}
+          namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: soc-agent
+          {{- end }}
+      ports:
+        - { protocol: TCP, port: {{ .port }} }
+    {{- end }}
+    {{- end }}
+    {{- if and (hasKey $outside $component) $policy.ingressFrom }}
+    - from:
+        {{- toYaml $policy.ingressFrom | nindent 8 }}
+      ports:
+        - { protocol: TCP, port: {{ index $outside $component }} }
+    {{- end }}
+  egress:
+    {{- range $paths }}
+    {{- if eq .from $component }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "soc-platform.selectorLabels" (dict "ctx" $root "component" .to) | nindent 14 }}
+          {{- if has .from $agents }}
+          namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $root.Release.Namespace | quote }}
+          {{- end }}
+      ports:
+        - { protocol: TCP, port: {{ .port }} }
+    {{- end }}
+    {{- end }}
+    {{- if or (has $component $agents) (has $component (list "aggregator" "api" "egress" "puller" "model-download")) }}
+    - to:
+        {{- toYaml $policy.dnsTo | nindent 8 }}
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    {{- end }}
+    {{- if has $component (list "api" "egress" "puller" "model-download") }}
+    - to:
+        - ipBlock: { cidr: 0.0.0.0/0 }
+        - ipBlock: { cidr: "::/0" }
+    {{- end }}
+    {{- if and (eq $component "egress") $policy.egressTo }}
+    {{- toYaml $policy.egressTo | nindent 4 }}
+    {{- end }}
+{{- end }}
+{{- end }}

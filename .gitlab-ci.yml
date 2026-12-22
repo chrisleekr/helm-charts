@@ -38,4 +38,5 @@ include:
   - local: .gitlab/ci/lint-binance-trading-bot.yml
   - local: .gitlab/ci/lint-sre-platform.yml
   - local: .gitlab/ci/lint-edge-proxy.yml
+  - local: .gitlab/ci/lint-soc-platform.yml
   - local: .gitlab/ci/publish-devel.yml

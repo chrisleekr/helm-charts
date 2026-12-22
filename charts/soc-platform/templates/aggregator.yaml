@@ -1,0 +1,79 @@
+{{- $full := include "soc-platform.fullname" . }}
+{{- $ctx := dict "ctx" . "component" "aggregator" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-aggregator
+  labels:
+    {{- include "soc-platform.labels" $ctx | nindent 4 }}
+spec:
+  selector:
+    {{- include "soc-platform.selectorLabels" $ctx | nindent 4 }}
+  ports:
+    - { name: intake, port: 8080 }
+    # Private to the api and the puller. Never route these.
+    - { name: token-sync, port: 8081 }
+    - { name: pull-intake, port: 8082 }
+    - { name: push-intake, port: 8083 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}-aggregator
+  labels:
+    {{- include "soc-platform.labels" $ctx | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  # One at a time: each copy holds its own device token table, and the puller fills only one.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "soc-platform.selectorLabels" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "soc-platform.selectorLabels" $ctx | nindent 8 }}
+    spec:
+      {{- include "soc-platform.podSettings" . | nindent 6 }}
+      securityContext:
+        {{- include "soc-platform.podSecurity" 1000 | nindent 8 }}
+      initContainers:
+        {{- include "soc-platform.copyConfig" (dict "ctx" . "script" "cp /app/deploy/vector.yaml /config/vector.yaml; cp /app/deploy/vector.connectors.yaml /config/connectors.yaml; cp -r /app/apps/server/dist/catalog /config/integrations") | nindent 8 }}
+      containers:
+        - name: vector
+          image: {{ .Values.aggregator.image | quote }}
+          args: [--config, /etc/vector/vector.yaml, --config, /etc/vector/connectors.yaml]
+          env:
+            # Off by default in Vector. The config is the SOC's own, and events cannot reach it.
+            - name: VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION
+              value: "true"
+            # 16 MiB. The largest honest body is a 10 MiB push.
+            - name: VECTOR_MAX_DECOMPRESSED_SIZE_BYTES
+              value: "16777216"
+            - name: CLICKHOUSE_URL
+              value: http://{{ $full }}-clickhouse:8123
+            {{- include "soc-platform.password" (dict "ctx" . "name" "CLICKHOUSE_PASSWORD" "key" "aggregator-ch") | nindent 12 }}
+            {{- include "soc-platform.password" (dict "ctx" . "name" "SOC_TOKEN_SYNC_TOKEN" "key" "token-sync") | nindent 12 }}
+            {{- include "soc-platform.password" (dict "ctx" . "name" "SOC_PUSH_INTAKE_TOKEN" "key" "push-intake") | nindent 12 }}
+          ports:
+            - { name: intake, containerPort: 8080 }
+          readinessProbe:
+            tcpSocket: { port: intake }
+          resources:
+            {{- toYaml .Values.aggregator.resources | nindent 12 }}
+          securityContext:
+            readOnlyRootFilesystem: true
+            {{- include "soc-platform.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/vector
+              readOnly: true
+            - name: data
+              mountPath: /var/lib/vector
+      volumes:
+        - name: config
+          emptyDir: {}
+        - name: data
+          emptyDir: {}
