@@ -546,7 +546,7 @@ config:
   # remains authoritative). Disable to remove the per-reply round-trip if
   # latency budgets are tight.
   llmOutputScannerEnabled: true                 # Kill-switch for the LLM scanner. Default ON.
-  llmOutputScannerModel: haiku-5-5              # Model alias for the scanner call. A Sonnet alias detects more obfuscated/encoded variants; raise the timeout alongside it, since the isolated-runner boundary treats a slow scan as a rejection.
+  llmOutputScannerModel: haiku-5-5              # Model alias for the scanner call. sonnet-5-5 detects more obfuscated/encoded variants. Avoid sonnet-5-6: its thinking can use up the scanner's fixed 512-token cap and fail the scan. Raise the timeout alongside a Sonnet model, since the isolated-runner boundary treats a slow scan as a rejection.
   llmOutputScannerTimeoutMs: 30000              # Hard cap per scanner call. Fail-open for GitHub-bound output (post regex-survived body, log warn), fail-CLOSED for isolated-runner RPC, where a timeout discards a completed run.
 
   # --- 10. Agent max turns ---
