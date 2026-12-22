@@ -1,0 +1,159 @@
+{{- $full := include "soc-platform.fullname" . }}
+{{- $postgres := dict "ctx" . "component" "postgres" }}
+{{- $clickhouse := dict "ctx" . "component" "clickhouse" }}
+{{- /* Argo CD waits for each sync wave to be healthy: the databases (0), the api, which migrates them (1), then the rest (2). */}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-postgres
+  labels:
+    {{- include "soc-platform.labels" $postgres | nindent 4 }}
+spec:
+  selector:
+    {{- include "soc-platform.selectorLabels" $postgres | nindent 4 }}
+  ports:
+    - name: postgres
+      port: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $full }}-postgres
+  labels:
+    {{- include "soc-platform.labels" $postgres | nindent 4 }}
+spec:
+  serviceName: {{ $full }}-postgres
+  selector:
+    matchLabels:
+      {{- include "soc-platform.selectorLabels" $postgres | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "soc-platform.selectorLabels" $postgres | nindent 8 }}
+    spec:
+      {{- include "soc-platform.podSettings" . | nindent 6 }}
+      securityContext:
+        {{- include "soc-platform.podSecurity" 999 | nindent 8 }}
+      containers:
+        - name: postgres
+          image: {{ .Values.postgres.image | quote }}
+          env:
+            - name: POSTGRES_USER
+              value: soc_owner
+            - name: POSTGRES_DB
+              value: soc
+            {{- include "soc-platform.password" (dict "ctx" . "name" "POSTGRES_PASSWORD" "key" "postgres-owner") | nindent 12 }}
+          ports:
+            - name: postgres
+              containerPort: 5432
+          # TCP, because the temporary server of the first start listens on the socket only.
+          startupProbe:
+            exec:
+              command: [pg_isready, -h, 127.0.0.1, -U, soc_owner, -d, soc]
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            exec:
+              command: [pg_isready, -h, 127.0.0.1, -U, soc_owner, -d, soc]
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.postgres.resources | nindent 12 }}
+          securityContext:
+            {{- include "soc-platform.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql
+  volumeClaimTemplates:
+    - apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: data
+      spec:
+        {{- include "soc-platform.claimSpec" .Values.postgres.persistence | nindent 8 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-clickhouse
+  labels:
+    {{- include "soc-platform.labels" $clickhouse | nindent 4 }}
+spec:
+  selector:
+    {{- include "soc-platform.selectorLabels" $clickhouse | nindent 4 }}
+  ports:
+    - name: http
+      port: 8123
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $full }}-clickhouse
+  labels:
+    {{- include "soc-platform.labels" $clickhouse | nindent 4 }}
+spec:
+  serviceName: {{ $full }}-clickhouse
+  selector:
+    matchLabels:
+      {{- include "soc-platform.selectorLabels" $clickhouse | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "soc-platform.selectorLabels" $clickhouse | nindent 8 }}
+    spec:
+      {{- include "soc-platform.podSettings" . | nindent 6 }}
+      securityContext:
+        {{- include "soc-platform.podSecurity" 101 | nindent 8 }}
+      initContainers:
+        {{- include "soc-platform.copyConfig" (dict "ctx" . "script" "cp -r /app/deploy/clickhouse/. /config/") | nindent 8 }}
+      containers:
+        - name: clickhouse
+          image: {{ .Values.clickhouse.image | quote }}
+          env:
+            # The migration creates the other logins as the default user.
+            - name: CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT
+              value: "1"
+            {{- include "soc-platform.password" (dict "ctx" . "name" "CLICKHOUSE_PASSWORD" "key" "clickhouse-owner") | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8123
+          startupProbe:
+            httpGet: { path: /ping, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /ping, port: http }
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.clickhouse.resources | nindent 12 }}
+          securityContext:
+            {{- include "soc-platform.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/clickhouse
+            # Single files, because the image's entrypoint writes its own file into users.d.
+            - name: config
+              mountPath: /etc/clickhouse-server/config.d/low-memory.xml
+              subPath: config.d/low-memory.xml
+              readOnly: true
+            - name: config
+              mountPath: /etc/clickhouse-server/users.d/low-memory.xml
+              subPath: users.d/low-memory.xml
+              readOnly: true
+            {{- with .Values.clickhouse.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        - name: config
+          emptyDir: {}
+        {{- with .Values.clickhouse.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+  volumeClaimTemplates:
+    - apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: data
+      spec:
+        {{- include "soc-platform.claimSpec" .Values.clickhouse.persistence | nindent 8 }}

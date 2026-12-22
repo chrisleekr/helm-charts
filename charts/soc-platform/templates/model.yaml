@@ -1,0 +1,155 @@
+{{- /* The pod that fetches the files. Its own template, because the Job is named after its content: a Job cannot be changed. */}}
+{{- define "soc-platform.modelDownload" -}}
+metadata:
+  labels:
+    {{- include "soc-platform.selectorLabels" (dict "ctx" . "component" "model-download") | nindent 4 }}
+spec:
+  restartPolicy: Never
+  {{- include "soc-platform.podSettings" . | nindent 2 }}
+  securityContext:
+    {{- include "soc-platform.podSecurity" 1000 | nindent 4 }}
+  containers:
+    - name: download
+      image: {{ .Values.model.image | quote }}
+      workingDir: /models
+      command: [sh, -euc]
+      args:
+        - |
+          fetch() {
+            if echo "$2  $1" | sha256sum -c; then return; fi
+            curl -fsSL --retry 5 -o "$1.partial" "$3"
+            echo "$2  $1.partial" | sha256sum -c
+            mv "$1.partial" "$1"
+          }
+          {{- range .Values.model.files }}
+          fetch {{ printf "%s.gguf" .name | squote }} {{ .sha256 | squote }} {{ .url | squote }}
+          {{- end }}
+          # Last, so a failed download leaves the old files in use.
+          for file in *.gguf *.partial; do
+            case "$file" in
+              {{- range .Values.model.files }}
+              {{ printf "%s.gguf" .name | squote }}) ;;
+              {{- end }}
+              *) rm -f "$file" ;;
+            esac
+          done
+      securityContext:
+        readOnlyRootFilesystem: true
+        {{- include "soc-platform.containerSecurity" . | nindent 8 }}
+      volumeMounts:
+        - name: models
+          mountPath: /models
+  volumes:
+    - name: models
+      persistentVolumeClaim:
+        claimName: {{ include "soc-platform.fullname" . }}-models
+{{- end }}
+{{- if .Values.model.enabled }}
+{{- if not .Values.model.files }}
+{{- fail "model.files is empty while the model is enabled. List at least one GGUF file." }}
+{{- end }}
+{{- $full := include "soc-platform.fullname" . }}
+{{- $ctx := dict "ctx" . "component" "model" }}
+{{- $download := include "soc-platform.modelDownload" . }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-model
+  labels:
+    {{- include "soc-platform.labels" $ctx | nindent 4 }}
+spec:
+  selector:
+    {{- include "soc-platform.selectorLabels" $ctx | nindent 4 }}
+  ports:
+    - { name: http, port: 8080 }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $full }}-models
+  labels:
+    {{- include "soc-platform.labels" $ctx | nindent 4 }}
+  annotations:
+    # The download's wave, because the claim may wait for its first pod.
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  {{- include "soc-platform.claimSpec" .Values.model.persistence | nindent 2 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $full }}-model-{{ $download | sha256sum | trunc 8 }}
+  labels:
+    {{- include "soc-platform.labels" (dict "ctx" . "component" "model-download") | nindent 4 }}
+  annotations:
+    # After the SOC, so a failed download never holds it up, and before the server, so the old one answers meanwhile.
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  backoffLimit: 3
+  template:
+    {{- $download | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}-model
+  labels:
+    {{- include "soc-platform.labels" $ctx | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+spec:
+  # One at a time: two would hold the memory of two models.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "soc-platform.selectorLabels" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "soc-platform.selectorLabels" $ctx | nindent 8 }}
+    spec:
+      {{- include "soc-platform.podSettings" . | nindent 6 }}
+      {{- with .Values.model.priorityClassName }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
+      securityContext:
+        {{- include "soc-platform.podSecurity" 1000 | nindent 8 }}
+      containers:
+        - name: model
+          image: {{ .Values.model.image | quote }}
+          # No workingDir: llama-server finds its libraries only from the image's own.
+          command:
+            - sh
+            - -euc
+            # Plain Helm starts this beside the download, so it waits until every file is there and intact.
+            - |
+              until sha256sum -c <<'FILES'
+              {{- range .Values.model.files }}
+              {{ .sha256 }}  /models/{{ .name }}.gguf
+              {{- end }}
+              FILES
+              do sleep 5; done
+              exec /app/llama-server "$@"
+            - model
+          args:
+            {{- toYaml (concat (list "--models-dir" "/models" "--models-max" "1" "--offline" "--no-webui" "--jinja") .Values.model.args) | nindent 12 }}
+          ports:
+            - { name: http, containerPort: 8080 }
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.model.resources | nindent 12 }}
+          securityContext:
+            readOnlyRootFilesystem: true
+            {{- include "soc-platform.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - name: models
+              mountPath: /models
+              readOnly: true
+      volumes:
+        - name: models
+          persistentVolumeClaim:
+            claimName: {{ $full }}-models
+{{- end }}

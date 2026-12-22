@@ -1,0 +1,208 @@
+{{- $root := . }}
+{{- $full := include "soc-platform.fullname" . }}
+{{- $api := dict "ctx" . "component" "api" }}
+{{- $egress := dict "ctx" . "component" "egress" }}
+{{- $origin := required "origin is required, such as https://soc.example.net. The SOC answers only at that address." .Values.origin }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-api
+  labels:
+    {{- include "soc-platform.labels" $api | nindent 4 }}
+spec:
+  selector:
+    {{- include "soc-platform.selectorLabels" $api | nindent 4 }}
+  ports:
+    - { name: http, port: 3000 }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-egress
+  labels:
+    {{- include "soc-platform.labels" $egress | nindent 4 }}
+spec:
+  selector:
+    {{- include "soc-platform.selectorLabels" $egress | nindent 4 }}
+  ports:
+    - { name: http, port: 3000 }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $full }}-dumps
+  labels:
+    {{- include "soc-platform.labels" $api | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+    # The api's wave. In an earlier one, Argo CD would wait for the claim to bind while the claim waits for the api's pod.
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  {{- include "soc-platform.claimSpec" .Values.dumps.persistence | nindent 2 }}
+{{- range $role := list "api" "detector" "investigator" "egress" "puller" }}
+{{- $ctx := dict "ctx" $root "component" $role }}
+{{- $values := index $root.Values.roles $role }}
+{{- /* These two read hostile events and get no DNS, because a lookup can carry data out. Kubernetes puts each Service's address in their environment instead. */}}
+{{- $isolated := has $role (list "detector" "investigator") }}
+{{- $hosts := dict }}
+{{- range $name := list "postgres" "clickhouse" "egress" }}
+{{- $variable := printf "%s_%s_SERVICE_HOST" $full $name | upper | replace "-" "_" }}
+{{- $_ := set $hosts $name (ternary (printf "$(%s)" $variable) (printf "%s-%s" $full $name) $isolated) }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}-{{ $role }}
+  labels:
+    {{- include "soc-platform.labels" $ctx | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ ternary "1" "2" (eq $role "api") | quote }}
+spec:
+  # One at a time: two copies of a role would do the same work twice, and two apis could migrate at once.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "soc-platform.selectorLabels" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "soc-platform.selectorLabels" $ctx | nindent 8 }}
+    spec:
+      {{- include "soc-platform.podSettings" $root | replace "enableServiceLinks: false" (printf "enableServiceLinks: %t" $isolated) | nindent 6 }}
+      securityContext:
+        {{- include "soc-platform.podSecurity" 1000 | nindent 8 }}
+      {{- if eq $role "api" }}
+      initContainers:
+        # Before the migration. Starting empty beside dumps would hide a lost database, and dumps of the new one would
+        # push the good ones out. One file per schema version, so a retried upgrade replaces its own.
+        - name: dump
+          image: {{ $root.Values.postgres.image | quote }}
+          command: [bash, -euc]
+          args:
+            - |
+              umask 077
+              until pg_isready -q; do sleep 2; done
+              ask() { psql -v ON_ERROR_STOP=1 -qAtc "$1"; }
+              used=f
+              # On its own line, because a failed query inside the if would count as an empty database.
+              # Both tables, because a first migration that failed leaves only its own, and must be tried again.
+              migrated=$(ask "select to_regclass('drizzle.__drizzle_migrations') is not null and to_regclass('public.account') is not null")
+              if [ "$migrated" = t ]; then
+                used=$(ask "select exists (select from public.account) or exists (select from public.audit_log where action = 'account.reset')")
+              fi
+              if [ "$used" != t ]; then
+                if compgen -G '/dumps/*.dump' >/dev/null; then
+                  echo 'The database is empty but /dumps holds dumps, so it was lost. Restore the newest one, or move them away to start empty.' >&2
+                  exit 1
+                fi
+                exit 0
+              fi
+              version=$(ask 'select coalesce(max(created_at), 0) from drizzle.__drizzle_migrations')
+              rm -f /dumps/*.partial
+              file=/dumps/soc-$version.dump
+              pg_dump --create -Fc -f "$file.partial"
+              pg_restore -f /dev/null "$file.partial"
+              mv -f "$file.partial" "$file"
+              ls -1r /dumps/soc-*.dump | grep -vxF "$file" | tail -n +3 | xargs -r rm -f
+          env:
+            - { name: PGHOST, value: {{ $full }}-postgres }
+            - { name: PGUSER, value: soc_owner }
+            - { name: PGDATABASE, value: soc }
+            {{- include "soc-platform.password" (dict "ctx" $root "name" "PGPASSWORD" "key" "postgres-owner") | nindent 12 }}
+          securityContext:
+            readOnlyRootFilesystem: true
+            {{- include "soc-platform.containerSecurity" $root | nindent 12 }}
+          volumeMounts:
+            - name: dumps
+              mountPath: /dumps
+        # Applies the migrations of both databases and sets the password of every other login. It gets no key.
+        - name: migrate
+          image: {{ include "soc-platform.image" $root | quote }}
+          imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+          args: [migrate]
+          env:
+            {{- include "soc-platform.password" (dict "ctx" $root "name" "POSTGRES_PASSWORD" "key" "postgres-owner") | nindent 12 }}
+            {{- include "soc-platform.password" (dict "ctx" $root "name" "CLICKHOUSE_PASSWORD" "key" "clickhouse-owner") | nindent 12 }}
+            - name: DATABASE_URL
+              value: postgres://soc_owner:$(POSTGRES_PASSWORD)@{{ $full }}-postgres:5432/soc
+            - name: CLICKHOUSE_URL
+              value: http://default:$(CLICKHOUSE_PASSWORD)@{{ $full }}-clickhouse:8123
+            {{- range $name := list "api-db" "detector-db" "investigator-db" "egress-db" "puller-db" "api-ch" "detector-ch" "investigator-ch" "puller-ch" "aggregator-ch" }}
+            {{- include "soc-platform.password" (dict "ctx" $root "name" (printf "SOC_%s_PASSWORD" ($name | replace "-" "_" | upper)) "key" $name) | nindent 12 }}
+            {{- end }}
+          securityContext:
+            readOnlyRootFilesystem: true
+            {{- include "soc-platform.containerSecurity" $root | nindent 12 }}
+      {{- end }}
+      containers:
+        - name: {{ $role }}
+          image: {{ include "soc-platform.image" $root | quote }}
+          imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+          args: [{{ $role }}]
+          env:
+            {{- include "soc-platform.password" (dict "ctx" $root "name" "POSTGRES_PASSWORD" "key" (printf "%s-db" $role)) | nindent 12 }}
+            - name: DATABASE_URL
+              value: postgres://soc_{{ $role }}:$(POSTGRES_PASSWORD)@{{ $hosts.postgres }}:5432/soc
+            {{- if ne $role "egress" }}
+            {{- include "soc-platform.password" (dict "ctx" $root "name" "CLICKHOUSE_PASSWORD" "key" (printf "%s-ch" $role)) | nindent 12 }}
+            - name: CLICKHOUSE_URL
+              value: http://soc_{{ $role }}:$(CLICKHOUSE_PASSWORD)@{{ $hosts.clickhouse }}:8123
+            {{- end }}
+            {{- if eq $role "api" }}
+            - name: SOC_ORIGIN
+              value: {{ $origin | quote }}
+            - name: SOC_PUSH_INTAKE_URL
+              value: http://{{ $full }}-aggregator:8083
+            {{- include "soc-platform.password" (dict "ctx" $root "name" "SOC_PUSH_INTAKE_TOKEN" "key" "push-intake") | nindent 12 }}
+            # Only the api gets the master key, and the puller only a key derived from it.
+            - name: SOC_MASTER_KEY
+              valueFrom: { secretKeyRef: { name: {{ $full }}-master-key, key: SOC_MASTER_KEY } }
+            {{- else if eq $role "puller" }}
+            - name: SOC_TOKEN_SYNC_URL
+              value: http://{{ $full }}-aggregator:8081
+            - name: SOC_PULL_INTAKE_URL
+              value: http://{{ $full }}-aggregator:8082
+            {{- include "soc-platform.password" (dict "ctx" $root "name" "SOC_TOKEN_SYNC_TOKEN" "key" "token-sync") | nindent 12 }}
+            - name: SOC_STORE_KEY
+              valueFrom: { secretKeyRef: { name: {{ $full }}-passwords, key: SOC_STORE_KEY } }
+            {{- else if eq $role "investigator" }}
+            - name: SOC_EGRESS_URL
+              value: http://{{ $hosts.egress }}:3000
+            {{- end }}
+            {{- with $values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- if has $role (list "api" "egress") }}
+          ports:
+            - { name: http, containerPort: 3000 }
+          {{- end }}
+          {{- if eq $role "api" }}
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            timeoutSeconds: 5
+          {{- end }}
+          resources:
+            {{- toYaml $values.resources | nindent 12 }}
+          securityContext:
+            readOnlyRootFilesystem: true
+            {{- include "soc-platform.containerSecurity" $root | nindent 12 }}
+          {{- if eq $role "investigator" }}
+          volumeMounts:
+            # The Claude SDK writes its config and session files here.
+            - name: tmp
+              mountPath: /tmp
+          {{- end }}
+      {{- if eq $role "investigator" }}
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi
+      {{- else if eq $role "api" }}
+      volumes:
+        - name: dumps
+          persistentVolumeClaim:
+            claimName: {{ $full }}-dumps
+      {{- end }}
+{{- end }}

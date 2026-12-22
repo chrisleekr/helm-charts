@@ -72,7 +72,9 @@ publish-devel:
         # edge-proxy is published the same way: it has no release yet, its
         # images ship as a rolling tag from another registry, and its templates
         # refuse to render 0.0.0 without an explicit image tag.
-        if [ "$appversion" = "0.0.0" ] && [ "$name" != "sre-platform" ] && [ "$name" != "edge-proxy" ]; then
+        # soc-platform too: it has no public image, and refuses to render without
+        # an explicit image.
+        if [ "$appversion" = "0.0.0" ] && [ "$name" != "sre-platform" ] && [ "$name" != "edge-proxy" ] && [ "$name" != "soc-platform" ]; then
           echo "withholding $name from devel: appVersion is the 0.0.0 placeholder"
           continue
         fi

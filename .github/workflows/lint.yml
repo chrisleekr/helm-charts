@@ -37,6 +37,7 @@ jobs:
       binance_trading_bot: ${{ steps.filter.outputs.binance_trading_bot }}
       sre_platform: ${{ steps.filter.outputs.sre_platform }}
       edge_proxy: ${{ steps.filter.outputs.edge_proxy }}
+      soc_platform: ${{ steps.filter.outputs.soc_platform }}
       renovate: ${{ steps.filter.outputs.renovate }}
     steps:
       - name: Checkout
@@ -123,6 +124,13 @@ jobs:
             'scripts/check-edge-proxy-render.sh' \
             '.github/workflows/lint-edge-proxy.yml' \
             '.gitlab/ci/lint-edge-proxy.yml' \
+            '.gitlab-ci.yml' \
+            '.github/workflows/lint.yml'
+          emit soc_platform \
+            'charts/soc-platform/*' \
+            'scripts/check-soc-platform-render.sh' \
+            '.github/workflows/lint-soc-platform.yml' \
+            '.gitlab/ci/lint-soc-platform.yml' \
             '.gitlab-ci.yml' \
             '.github/workflows/lint.yml'
           emit renovate \
@@ -213,6 +221,14 @@ jobs:
       contents: read
     uses: ./.github/workflows/lint-edge-proxy.yml
 
+  soc_platform:
+    name: soc-platform
+    needs: changes
+    if: needs.changes.outputs.soc_platform == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/lint-soc-platform.yml
+
   lint:
     # THE required status check. Keep this job id as "lint" — the ruleset pins
     # that exact context, so renaming it silently unblocks every merge.
@@ -220,7 +236,7 @@ jobs:
     # if: always() is load-bearing. Without it this job is skipped whenever a
     # dependency fails, and a skipped required check does not block the merge,
     # which turns the whole gate into a rubber stamp.
-    needs: [changes, ct_lint, renovate, omniroute, github_app, binance_trading_bot, sre_platform, edge_proxy]
+    needs: [changes, ct_lint, renovate, omniroute, github_app, binance_trading_bot, sre_platform, edge_proxy, soc_platform]
     if: always()
     permissions: {}
     runs-on: ubuntu-latest
