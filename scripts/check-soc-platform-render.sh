@@ -59,7 +59,9 @@ printf '#!/bin/sh\necho x\n' >"$stubs/openssl"
 chmod +x "$stubs/docker" "$stubs/openssl"
 # The 45th character is a hyphen, which the chart drops too.
 long=soc-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbb
-secrets=$(PATH="$stubs:$PATH" sh "$chart/make-secrets.sh" "$long" security image | yq e -N '.metadata.name' - | sort | xargs)
+made=$(PATH="$stubs:$PATH" sh "$chart/make-secrets.sh" "$long" 211 image)
+same 'namespace type of the Secrets' '!!str !!str' "$(yq e -N '.metadata.namespace | tag' - <<<"$made" | xargs)"
+secrets=$(yq e -N '.metadata.name' - <<<"$made" | sort | xargs)
 same 'Secret names of a long release name' "$secrets" "$(helm template "$long" "$chart" -f "$values" | yq e -N 'select(.spec.template) | .spec.template.spec | ((.initContainers // []) + .containers)[] | (.env // [])[] | .valueFrom.secretKeyRef.name | select(. != null)' - | sort -u | xargs)"
 # Kubernetes refuses a label that is not a string.
 same 'type of the instance label of a release named true' '!!str' "$(helm template true "$chart" -f "$values" | yq e -N '.metadata.labels."app.kubernetes.io/instance" | tag' - | sort -u | xargs)"

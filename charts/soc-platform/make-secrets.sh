@@ -33,7 +33,7 @@ apiVersion: v1
 kind: Secret
 metadata:
   name: $prefix-master-key
-  namespace: $2
+  namespace: "$2"
 stringData:
   SOC_MASTER_KEY: "$master"
 ---
@@ -41,7 +41,7 @@ apiVersion: v1
 kind: Secret
 metadata:
   name: $prefix-passwords
-  namespace: $2
+  namespace: "$2"
 stringData:
   SOC_STORE_KEY: "${store#SOC_STORE_KEY=}"$passwords
 EOF
