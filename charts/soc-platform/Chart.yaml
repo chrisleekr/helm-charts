@@ -2,7 +2,7 @@ apiVersion: v2
 name: soc-platform
 description: A Helm chart for SOC platform, a self-hosted Security Operations Centre for one operator, with its PostgreSQL and ClickHouse databases
 type: application
-version: 0.1.0
+version: 0.2.0
 # No public image yet, so image.repository and image.tag must be set.
 appVersion: "0.0.0"
 home: https://github.com/chrisleekr/helm-charts
@@ -17,4 +17,4 @@ keywords:
 annotations:
   artifacthub.io/changes: |
     - kind: added
-      description: "Initial release."
+      description: "The agent collector reads Cilium Hubble flow logs from /var/run/cilium/hubble through a read-only mount."
