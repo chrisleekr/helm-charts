@@ -137,6 +137,12 @@ same 'mounted device credentials' 'collector-v2/device_token collector-v2/device
   "$(collectors '.spec.volumes[].projected.sources[]? | select(.secret) | .secret.name + "/" + .secret.items[].key')"
 same 'internal intake' 'http://lab-aggregator.security.svc:8080/ http://lab-aggregator.security.svc:8080/' \
   "$(collectors '.metadata.annotations[] | select(test("^http://"))')"
+# Hubble's export folder alone, read only: the runtime folder above it holds Cilium's API socket.
+same 'collectors that read Hubble flows' 'agent:/var/run/cilium/hubble:true' \
+  "$(collectors '.metadata.labels."app.kubernetes.io/component" as $name | .spec.containers[] | select(.name == "vector") | .volumeMounts[] | select(.name == "hubble") | $name + ":" + .mountPath + ":" + (.readOnly | tostring)')"
+# A node without Cilium has no such folder, and its pod must still start.
+same 'Cilium folders of the host' '/var/run/cilium/hubble:DirectoryOrCreate' \
+  "$(collectors '.spec.volumes[] | select(.hostPath.path | test("cilium")) | .hostPath.path + ":" + .hostPath.type')"
 access=$(yq e -N 'select(.kind == "NetworkPolicy") | .metadata.labels."app.kubernetes.io/component" as $target |
   .spec.ingress[]? | .ports[].port as $port | .from[]? | select(.namespaceSelector.matchLabels."kubernetes.io/metadata.name" == "soc-agent") |
   .podSelector.matchLabels."app.kubernetes.io/component" + "/" + $target + ":" + ($port | tostring)' "$rendered.agent" | sort | xargs)
