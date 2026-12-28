@@ -84,6 +84,16 @@ pod labels in `endpointSelector.matchLabels`. Allow egress to
 on the API endpoint's TCP port. Append the policy to any existing
 `extraObjects`. Verify access from the control plane and workers.
 
+## Hubble network flows
+
+On a cluster that runs Cilium, the `soc-agent` pod on each node also reads
+`/var/run/cilium/hubble/events*.log`, through a read-only mount of that folder
+alone. Nothing is written there until you turn on Hubble's file export in your
+own Cilium release. The setup page of the SOC's Kubernetes integration has the
+values, with filters that keep the volume down. This needs a SOC image that
+ships the `hubble_flow` stream, because the collectors take their Vector
+configuration from it. A node without Cilium gets an empty folder.
+
 ## Verify and recover
 
 - Compare `kubectl get nodes` with `kubectl -n soc-agent get pods -o wide`.
@@ -97,6 +107,7 @@ on the API endpoint's TCP port. Append the policy to any existing
   It reads `/var/log/kubernetes/audit/audit*.log`. Enable audit logging at the API
   server separately. Without audit events, Devices reports `audit_silent` after
   the silence window while container collection continues.
+- With Hubble's export on, search for the source `hubble_flow`.
 - For a lost or compromised token, remove the device in Devices and register
   it again. Provision a new named Secret and change `existingSecret` to roll
   both collectors. Vector reads the token at startup. Allow for a gap during

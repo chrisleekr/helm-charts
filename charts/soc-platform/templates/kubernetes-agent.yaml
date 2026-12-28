@@ -106,6 +106,9 @@ spec:
             - { name: config, mountPath: /etc/vector/config, readOnly: true }
             - { name: soc, mountPath: /etc/vector/soc, readOnly: true }
             - { name: logs, mountPath: {{ $logs | quote }}, readOnly: true }
+            {{- if not $audit }}
+            - { name: hubble, mountPath: /var/run/cilium/hubble, readOnly: true }
+            {{- end }}
             - { name: data, mountPath: /var/lib/vector }
       volumes:
         - name: config
@@ -129,6 +132,14 @@ spec:
             {{- if $audit }}
             type: DirectoryOrCreate
             {{- end }}
+        {{- if not $audit }}
+        # Only the export folder, because the one above it holds Cilium's API socket. DirectoryOrCreate, so the pod
+        # also starts on a node without Cilium.
+        - name: hubble
+          hostPath:
+            path: /var/run/cilium/hubble
+            type: DirectoryOrCreate
+        {{- end }}
         - name: data
           hostPath:
             path: /var/lib/soc-kubernetes-{{ $component }}
